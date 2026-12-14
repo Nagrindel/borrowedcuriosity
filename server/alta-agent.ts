@@ -1,5 +1,6 @@
 import { Express, Request, Response } from "express";
-import Groq from "groq-sdk";
+import type Groq from "groq-sdk";
+import { completedText, getGroq, logGroqFailure, textModel } from "./groq.js";
 import { db } from "./db.js";
 import { eq, desc, sql } from "drizzle-orm";
 import {
@@ -7,15 +8,6 @@ import {
   threads, threadCards, orders, comments, subscribers,
 } from "../shared/schema.js";
 import { calculateServerProfile, profileToPromptContext } from "./numerology.js";
-
-let groq: Groq | null = null;
-function getGroq(): Groq | null {
-  if (groq) return groq;
-  const apiKey = process.env.GROQ_API_KEY;
-  if (!apiKey) return null;
-  groq = new Groq({ apiKey });
-  return groq;
-}
 
 const AGENT_SYSTEM = `You are Alta Agent, the intelligent content manager for Borrowed Curiosity LLC.
 You help the site administrator manage the website through natural conversation.
@@ -433,6 +425,9 @@ async function executeTool(name: string, args: Record<string, any>): Promise<Too
       }
 
       case "create_product": {
+        if (typeof args.price !== "number" || !Number.isFinite(args.price) || args.price < 0) {
+          return { success: false, error: "A valid price is required." };
+        }
         const gradient = "from-amber-600 to-orange-700";
         const imageUrl = args.imagePrompt
           ? generateImageUrl(args.imagePrompt, 800, 800)
@@ -440,7 +435,7 @@ async function executeTool(name: string, args: Record<string, any>): Promise<Too
         db.insert(products).values({
           name: args.name,
           description: args.description,
-          price: String(args.price),
+          price: args.price,
           category: args.category || "other",
           productType: args.productType || "physical",
           gradient,
@@ -453,7 +448,11 @@ async function executeTool(name: string, args: Record<string, any>): Promise<Too
 
       case "update_product": {
         const { id, ...fields } = args;
-        if (fields.price !== undefined) fields.price = String(fields.price);
+        if (fields.price !== undefined && (
+          typeof fields.price !== "number" || !Number.isFinite(fields.price) || fields.price < 0
+        )) {
+          return { success: false, error: "A valid price is required." };
+        }
         const existing = db.select().from(products).where(eq(products.id, id)).get();
         if (!existing) return { success: false, error: `Product #${id} not found` };
         db.update(products).set(fields).where(eq(products.id, id)).run();
@@ -619,17 +618,16 @@ async function executeTool(name: string, args: Record<string, any>): Promise<Too
 
         try {
           const completion = await client.chat.completions.create({
-            model: "llama-3.3-70b-versatile",
+            ...textModel(),
             messages: [
               { role: "system", content: "You are Alta, an expert numerologist writing personalized reports. Use HTML formatting (h2 for sections, p for paragraphs). Be warm, insightful, and specific. No em dashes. No emojis." },
               { role: "user", content: reportPrompt },
             ],
             temperature: 0.85,
-            max_tokens: 4096,
+            max_completion_tokens: 6144,
           });
 
-          const reportContent = completion.choices[0]?.message?.content || "";
-          if (!reportContent.trim()) return { success: false, error: "Generated empty report, try again" };
+          const reportContent = completedText(completion);
 
           const [yr, mo, dy] = birthDate.split("-").map(Number);
           const displayDate = new Date(yr, mo - 1, dy).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
@@ -638,8 +636,9 @@ async function executeTool(name: string, args: Record<string, any>): Promise<Too
           db.update(orders).set({ generatedReport: fullReport, status: "completed" }).where(eq(orders.id, args.orderId)).run();
 
           return { success: true, data: { orderId: args.orderId, clientName: fullName, lifePath: profile.lifePath, message: `Report generated for ${fullName} (Life Path ${profile.lifePath}). Order #${args.orderId} marked as completed. The report is now available in the Orders tab for preview, editing, and download.` } };
-        } catch (err: any) {
-          return { success: false, error: `Report generation failed: ${err.message}` };
+        } catch (err) {
+          logGroqFailure("alta-agent-report", err);
+          return { success: false, error: "Report generation failed. Please try again." };
         }
       }
 
@@ -735,7 +734,7 @@ export function registerAltaAgentRoutes(app: Express) {
 
     const client = getGroq();
     if (!client) {
-      return res.status(503).json({ error: "Alta Agent needs GROQ_API_KEY." });
+      return res.status(503).json({ error: "Alta Agent is temporarily unavailable." });
     }
 
     const { messages } = req.body;
@@ -760,16 +759,19 @@ export function registerAltaAgentRoutes(app: Express) {
 
       for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
         const response = await client.chat.completions.create({
-          model: "llama-3.3-70b-versatile",
+          ...textModel(),
           messages: conversation,
           tools: TOOLS,
           tool_choice: "auto",
+          parallel_tool_calls: false,
           temperature: 0.7,
-          max_tokens: 4096,
+          max_completion_tokens: 6144,
         });
 
         const choice = response.choices[0];
-        if (!choice) break;
+        if (!choice || !["stop", "tool_calls"].includes(choice.finish_reason)) {
+          throw new Error("Incomplete agent response");
+        }
 
         const msg = choice.message;
 
@@ -786,10 +788,10 @@ export function registerAltaAgentRoutes(app: Express) {
             try {
               fnArgs = JSON.parse(toolCall.function.arguments);
             } catch {
-              fnArgs = {};
+              throw new Error("Incomplete tool arguments");
             }
 
-            console.log(`[alta-agent] Tool call: ${fnName}(${JSON.stringify(fnArgs)})`);
+            console.log("[alta-agent] Tool call:", fnName);
 
             const result = await executeTool(fnName, fnArgs);
 
@@ -811,11 +813,11 @@ export function registerAltaAgentRoutes(app: Express) {
 
         if (msg.content) {
           const stream = await client.chat.completions.create({
-            model: "llama-3.3-70b-versatile",
+            ...textModel(),
             messages: conversation,
             stream: true,
             temperature: 0.7,
-            max_tokens: 2048,
+            max_completion_tokens: 3072,
           });
 
           for await (const chunk of stream) {
@@ -831,12 +833,12 @@ export function registerAltaAgentRoutes(app: Express) {
 
       res.write("data: [DONE]\n\n");
       res.end();
-    } catch (err: any) {
-      console.error("[alta-agent] Error:", err.message);
+    } catch (err) {
+      const status = logGroqFailure("alta-agent", err);
       if (!res.headersSent) {
-        res.status(500).json({ error: "Alta Agent had a moment. Try again." });
+        res.status(status).type("json").json({ error: "Alta Agent is unavailable. Please try again." });
       } else {
-        res.write(`data: ${JSON.stringify({ type: "error", error: err.message })}\n\n`);
+        res.write(`data: ${JSON.stringify({ type: "error", error: "Alta Agent could not finish the request." })}\n\n`);
         res.write("data: [DONE]\n\n");
         res.end();
       }
