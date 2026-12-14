@@ -57,8 +57,13 @@ function fulfillOrder(session: Stripe.Checkout.Session) {
   return result.changes > 0;
 }
 
-function extractShippingFromSession(session: Stripe.Checkout.Session) {
-  const shipping = session.shipping_details || (session as any).shipping;
+type LegacyShipping = Stripe.Checkout.Session.CollectedInformation.ShippingDetails;
+
+function extractShippingFromSession(session: Stripe.Checkout.Session & {
+  shipping_details?: LegacyShipping | null;
+  shipping?: LegacyShipping | null;
+}) {
+  const shipping = session.shipping_details || session.shipping;
   if (!shipping?.address) return { shippingAddress: null, customerPhone: null };
 
   const addr = shipping.address;
