@@ -78,7 +78,7 @@ export default function Store() {
     setCheckoutError(null);
 
     try {
-      const freshProducts = await fetch("/api/products").then(r => r.json()).catch(() => products);
+      const freshProducts: Product[] = await fetch("/api/products").then(r => r.json()).catch(() => products);
       const productMap = new Map(freshProducts.map((p: Product) => [p.id, p]));
 
       const serviceDetails = cart.items

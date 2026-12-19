@@ -305,8 +305,8 @@ function DashboardTab({ adminFetch, onNavigate }: { adminFetch: any; onNavigate:
                 </div>
                 <span className="text-sm font-medium">${o.total.toFixed(2)}</span>
                 <span className={`px-2 py-0.5 rounded-full text-[10px] font-medium ${statusColor(o.status)}`}>{o.status}</span>
-                {o.orderType === "service" && o.hasReport && <CheckCircle className="w-3.5 h-3.5 text-emerald-400" title="Report generated" />}
-                {o.orderType === "service" && !o.hasReport && o.status !== "pending" && o.status !== "cancelled" && <Clock className="w-3.5 h-3.5 text-violet-400" title="Report pending" />}
+                {o.orderType === "service" && o.hasReport && <CheckCircle className="w-3.5 h-3.5 text-emerald-400" role="img" aria-label="Report generated"><title>Report generated</title></CheckCircle>}
+                {o.orderType === "service" && !o.hasReport && o.status !== "pending" && o.status !== "cancelled" && <Clock className="w-3.5 h-3.5 text-violet-400" role="img" aria-label="Report pending"><title>Report pending</title></Clock>}
               </button>
             ))}
           </div>

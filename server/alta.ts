@@ -1,5 +1,5 @@
 import { Express, Request, Response } from "express";
-import Groq from "groq-sdk";
+import { getGroq, logGroqFailure, textModel } from "./groq.js";
 
 const SYSTEM_PROMPT = `You are Alta, the AI guide for Borrowed Curiosity LLC, a website about numerology, spirituality, self-discovery, and handcrafted goods.
 
@@ -105,22 +105,12 @@ NEVER:
 - Be overly formal or corporate
 - Give medical, legal, or financial advice`;
 
-let groq: Groq | null = null;
-
-function getGroq(): Groq | null {
-  if (groq) return groq;
-  const apiKey = process.env.GROQ_API_KEY;
-  if (!apiKey) return null;
-  groq = new Groq({ apiKey });
-  return groq;
-}
-
 export function registerAltaRoutes(app: Express) {
   app.post("/api/alta/chat", async (req: Request, res: Response) => {
     const client = getGroq();
     if (!client) {
       return res.status(503).json({
-        error: "Alta's brain isn't connected yet. Set the GROQ_API_KEY environment variable.",
+        error: "Alta is temporarily unavailable.",
       });
     }
 
@@ -138,31 +128,34 @@ export function registerAltaRoutes(app: Express) {
         })),
       ];
 
-      res.setHeader("Content-Type", "text/event-stream");
       res.setHeader("Cache-Control", "no-cache");
       res.setHeader("Connection", "keep-alive");
 
       const stream = await client.chat.completions.create({
-        model: "llama-3.3-70b-versatile",
+        ...textModel(),
         messages: chatMessages,
         stream: true,
         temperature: 0.8,
-        max_tokens: 1024,
+        max_completion_tokens: 2048,
       });
 
+      res.setHeader("Content-Type", "text/event-stream");
+      let hasContent = false;
       for await (const chunk of stream) {
         const content = chunk.choices[0]?.delta?.content;
         if (content) {
+          hasContent = true;
           res.write(`data: ${JSON.stringify({ content })}\n\n`);
         }
       }
 
+      if (!hasContent) throw new Error("Empty response");
       res.write("data: [DONE]\n\n");
       res.end();
-    } catch (err: any) {
-      console.error("[alta] Error:", err.message);
+    } catch (err) {
+      const status = logGroqFailure("alta", err);
       if (!res.headersSent) {
-        res.status(500).json({ error: "Alta had a moment. Try again." });
+        res.status(status).type("json").json({ error: "Alta is unavailable. Please try again." });
       } else {
         res.write(`data: ${JSON.stringify({ error: "Stream interrupted" })}\n\n`);
         res.end();
@@ -171,7 +164,7 @@ export function registerAltaRoutes(app: Express) {
   });
 
   app.get("/api/alta/status", (_req, res) => {
-    const connected = !!process.env.GROQ_API_KEY;
-    res.json({ connected, model: "llama-3.3-70b-versatile" });
+    const connected = Boolean(process.env.GROQ_API_KEY?.trim());
+    res.json({ connected, model: textModel().model });
   });
 }

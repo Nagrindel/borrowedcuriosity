@@ -1,19 +1,9 @@
 import { Express, Request, Response } from "express";
-import Groq from "groq-sdk";
+import { completedText, getGroq, logGroqFailure, textModel } from "./groq.js";
 import { db } from "./db.js";
 import { orders } from "../shared/schema.js";
 import { eq } from "drizzle-orm";
 import { calculateServerProfile, profileToPromptContext } from "./numerology.js";
-
-let groq: Groq | null = null;
-
-function getGroq(): Groq | null {
-  if (groq) return groq;
-  const apiKey = process.env.GROQ_API_KEY;
-  if (!apiKey) return null;
-  groq = new Groq({ apiKey });
-  return groq;
-}
 
 const REPORT_SYSTEM_PROMPT = `You are Alta, an expert numerologist writing a personalized, multi-page numerology report for a paying client of Borrowed Curiosity LLC. Nicole (the owner) uses you to generate professional reports that she can review and send to customers.
 
@@ -62,7 +52,7 @@ export function registerAdminAltaRoutes(app: Express) {
   app.post("/api/admin/generate-report", adminAuth, async (req: Request, res: Response) => {
     const client = getGroq();
     if (!client) {
-      return res.status(503).json({ error: "Groq API key not configured. Set GROQ_API_KEY." });
+      return res.status(503).json({ error: "Report generation is temporarily unavailable." });
     }
 
     const { orderId } = req.body;
@@ -104,23 +94,19 @@ ${specialRequests ? `CLIENT'S SPECIAL REQUEST: "${specialRequests}"\nPlease weav
 
 Write the full report now. Make it personal, insightful, and worth every penny of the $55 they paid. This should feel like a gift, not a printout.`;
 
-      console.log(`[admin-alta] Generating report for ${fullName} (Order #${orderId})`);
+      console.log(`[admin-alta] Generating report (Order #${orderId})`);
 
       const completion = await client.chat.completions.create({
-        model: "llama-3.3-70b-versatile",
+        ...textModel(),
         messages: [
           { role: "system", content: REPORT_SYSTEM_PROMPT },
           { role: "user", content: userPrompt },
         ],
         temperature: 0.85,
-        max_tokens: 4096,
+        max_completion_tokens: 6144,
       });
 
-      const reportContent = completion.choices[0]?.message?.content || "";
-
-      if (!reportContent.trim()) {
-        return res.status(500).json({ error: "Alta generated an empty report. Try again." });
-      }
+      const reportContent = completedText(completion);
 
       const [yr, mo, dy] = birthDate.split("-").map(Number);
       const displayDate = new Date(yr, mo - 1, dy).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
@@ -186,7 +172,7 @@ ${reportContent}
         .where(eq(orders.id, orderId))
         .run();
 
-      console.log(`[admin-alta] Report generated for ${fullName} (Order #${orderId}) - ${reportContent.length} chars`);
+      console.log(`[admin-alta] Report generated (Order #${orderId}) - ${reportContent.length} chars`);
 
       res.json({
         success: true,
@@ -204,9 +190,9 @@ ${reportContent}
           subconscious: profile.subconscious,
         },
       });
-    } catch (err: any) {
-      console.error("[admin-alta] Report generation error:", err.message);
-      res.status(500).json({ error: "Report generation failed. Try again." });
+    } catch (err) {
+      const status = logGroqFailure("admin-alta", err);
+      res.status(status).json({ error: "Report generation failed. Try again." });
     }
   });
 
