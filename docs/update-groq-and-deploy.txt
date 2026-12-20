@@ -1,0 +1,374 @@
+Borrowed Curiosity
+How to bring Alta back when Groq retires a model, and how to deploy on Railway
+
+Written 20 December 2026, after Alta came back online.
+Live site: https://www.borrowedcuriosity.org
+Production code: https://github.com/Nagrindel/borrowedcuriosity  (branch: main)
+
+
+WHAT HAPPENED THIS TIME
+-----------------------
+
+Alta and the other AI tools on the site talk to Groq. Groq sometimes
+retires old model names. After the shutdown date, those old names stop
+working. The site then shows errors such as "Alta is unavailable."
+
+The old code asked Groq for these retired models:
+
+  Text (Alta, reports, Pattern Mirror, and the other generators):
+    llama-3.3-70b-versatile
+    Groq shut this down on 16 August 2026 for free and developer accounts.
+
+  Photo (Crystal Identifier when a picture is uploaded):
+    llama-3.2-90b-vision-preview
+    Groq shut this down on 14 April 2025.
+
+The live site was still running an older April 2026 build, so those old
+model names were still in production.
+
+The code was updated so every AI feature reads the model name from one
+place. The new defaults are:
+
+  Text:   openai/gpt-oss-120b
+  Photo:  qwen/qwen3.8-27b
+
+That updated code was pushed to GitHub main, then deployed on Railway.
+After the deploy, this address started answering with the new model:
+
+  https://www.borrowedcuriosity.org/api/alta/status
+
+A healthy answer looks like this:
+
+  {"connected":true,"model":"openai/gpt-oss-120b"}
+
+"connected": true means the Groq API key is present on the server.
+It does not, by itself, prove that a chat will succeed. After a deploy,
+open Ask Alta and send a short message as well.
+
+
+KEEP THESE LINKS
+----------------
+
+  Groq models currently offered:
+    https://console.groq.com/docs/models
+
+  Groq shutdown list and recommended replacements:
+    https://console.groq.com/docs/deprecations
+
+  Groq photo / vision models:
+    https://console.groq.com/docs/vision
+
+  Groq API keys:
+    https://console.groq.com/keys
+
+  Production GitHub repo:
+    https://github.com/Nagrindel/borrowedcuriosity
+
+  Railway:
+    https://railway.com
+
+
+HOW TO TELL WHAT BROKE
+----------------------
+
+1. Open https://www.borrowedcuriosity.org/api/alta/status
+
+   If you see "connected": false, Railway is missing GROQ_API_KEY.
+   That is a settings problem, not a model-name problem. Skip to
+   "Railway variables" below.
+
+   If you see "connected": true and a model name, write that model
+   name down.
+
+2. Open Ask Alta and send a short message, for example: Hello Alta.
+
+3. If Alta fails, open the Railway project, click the website service,
+   then open Logs. Look for a line that starts with [alta] error:
+   or another feature name in square brackets, such as [mirror] error:
+
+   Useful clues in that log line:
+
+     modelUnavailable: true
+       Groq no longer offers that model ID. Change the model.
+
+     upstreamStatus: 401 or 403
+       The Groq API key is missing, wrong, or not allowed.
+
+     upstreamStatus: 429
+       Groq rate limit. Wait, then try again. Do not change models
+       just for this.
+
+     timedOut: true
+       The request took too long. Try again. If it keeps happening,
+       check Groq status and Railway logs.
+
+4. Compare the model name from step 1 with the Groq pages above.
+   If that model is listed as deprecated or missing, replace it.
+
+
+FASTEST FIX: CHANGE THE MODEL IN RAILWAY, NO CODE EDIT
+------------------------------------------------------
+
+The current code already lets Railway override the model names.
+Use this first when Groq retires a model and a replacement is available.
+
+A replacement text model must support streaming, tool calls, and
+strict JSON schemas. A replacement photo model must accept image
+uploads and strict JSON schemas. Confirm the model ID on the Groq
+models page before you save it.
+
+1. Sign in to Railway with the account that owns the Borrowed Curiosity
+   project. Open that project, then open the website service.
+
+2. Open Variables.
+
+3. Add or edit these two variables. Use the exact model IDs from Groq.
+   Do not add quotes around the values.
+
+     GROQ_TEXT_MODEL     = the new text model ID
+     GROQ_VISION_MODEL   = the new photo model ID
+
+   Leave GROQ_API_KEY as it is. Do not paste the key into GitHub,
+   email, or this document.
+
+4. Save. Railway will restart or redeploy the service.
+
+5. Wait until the deployment says Success.
+
+6. Check https://www.borrowedcuriosity.org/api/alta/status
+   The "model" value should now be the new text model ID.
+
+7. Test Ask Alta. Then test Crystal Identifier once with a description
+   and once with a photo.
+
+If the new model works, you can stop here. The code defaults can be
+updated later so the site still works if those Railway variables are
+ever removed.
+
+
+WHEN YOU ALSO NEED TO UPDATE THE CODE
+-------------------------------------
+
+Update the code when:
+
+  - you want the new model names to be the permanent defaults, or
+  - Railway variables are not enough because Groq changed how the
+    model must be called.
+
+The model names live in one file:
+
+  server/groq.ts
+
+Look for these two lines:
+
+  const model = process.env.GROQ_TEXT_MODEL?.trim() || "openai/gpt-oss-120b";
+  return { model: process.env.GROQ_VISION_MODEL?.trim() || "qwen/qwen3.8-27b" };
+
+Change only the quoted model IDs, unless a developer has confirmed that
+the new model needs different request settings.
+
+If the text model ID no longer starts with openai/gpt-oss-, the same
+file currently sends extra reasoning settings only for openai/gpt-oss-
+models. A different family of model may need that small block reviewed.
+Do not guess. Check Groq's docs for that model, or ask a developer.
+
+If you change the default IDs, also update the same IDs in:
+
+  docs/groq.md
+  tests/groq-routes.test.mjs
+  tests/mirror.test.mjs
+
+Those test files check that the site asks Groq for the expected model.
+If the defaults change and the tests are left behind, the tests will fail.
+
+You do not need to hunt through alta.ts, alta-agent.ts, admin-alta.ts,
+or groq-features.ts for model names. Those files already call the shared
+settings in server/groq.ts.
+
+
+OPTIONAL LOCAL CHECK, BEFORE YOU PUSH
+-------------------------------------
+
+This needs Node 20 and a terminal, in the project folder.
+
+  npm ci
+  npm run test:ai
+  npx tsc --noEmit
+  npm run build
+
+The AI tests use a fake local Groq stand-in. They do not need your real
+Groq key. They also cannot prove that Groq will accept the new model on
+the live account. The live check is still the website after deploy.
+
+
+PUT THE UPDATED CODE ON GITHUB
+------------------------------
+
+Railway deploys from GitHub. The production repo is:
+
+  https://github.com/Nagrindel/borrowedcuriosity
+
+The branch is main.
+
+If you edit files on GitHub in the browser:
+
+  1. Open the repo.
+  2. Open server/groq.ts.
+  3. Click the pencil icon.
+  4. Change the model IDs.
+  5. Commit the change to main.
+  6. If you also updated the docs and tests, commit those too.
+
+If you edit files on a computer:
+
+  1. Open a terminal in the project folder.
+  2. Save the file changes.
+  3. Run:
+
+       git add server/groq.ts docs/groq.md tests/groq-routes.test.mjs tests/mirror.test.mjs
+       git commit -m "Update Groq models after provider retirement"
+       git push origin main
+
+  Use the remote that points at Nagrindel/borrowedcuriosity. If git
+  asks you to sign in, use the GitHub account that can push to that repo.
+
+Do not force-push. Do not delete the repo. Do not put the Groq key,
+Stripe keys, or admin password into GitHub.
+
+
+DEPLOY ON RAILWAY
+-----------------
+
+If the Railway service is connected to GitHub and autodeploy is on,
+a push to main starts a new deploy by itself. Still watch it until
+it finishes.
+
+1. Sign in to Railway with the account that owns this project.
+   Use the email login for that account. Do not switch to a different
+   Railway account.
+
+2. Open the Borrowed Curiosity project, then the website service.
+
+3. Open Deployments. You should see a new build after the GitHub push.
+   Wait until it says Success. If it says Failed, open the build logs
+   and the deploy logs.
+
+4. If no new deploy starts:
+
+     a. Click the service, then Settings, then Source.
+        Confirm the repo is Nagrindel/borrowedcuriosity
+        and the branch is main.
+
+     b. Confirm autodeploy is enabled.
+
+     c. With the service open, press Ctrl+K (Cmd+K on a Mac) and
+        choose Deploy Latest Commit.
+
+5. When the deploy succeeds, check:
+
+     https://www.borrowedcuriosity.org/api/alta/status
+     Ask Alta
+     Crystal Identifier, with text and with a photo
+     Pattern Mirror
+
+This project builds with the Dockerfile in the repo. Railway reads
+railway.json and starts the site with:
+
+  node dist/index.js
+
+You do not need to change those files for a Groq model update.
+
+
+RAILWAY VARIABLES THE SITE NEEDS
+--------------------------------
+
+These belong in the Railway service Variables page, not in GitHub.
+
+  GROQ_API_KEY          required for Alta and the other AI tools
+  GROQ_TEXT_MODEL       optional. Overrides the text model in the code
+  GROQ_VISION_MODEL     optional. Overrides the photo model in the code
+  ADMIN_PASSWORD        required for the admin panel
+  STRIPE_SECRET_KEY     required for checkout
+  STRIPE_PUBLISHABLE_KEY
+  STRIPE_WEBHOOK_SECRET
+  SITE_URL              https://www.borrowedcuriosity.org
+
+Railway sets PORT by itself.
+
+If GROQ_API_KEY is missing, /api/alta/status shows "connected": false
+and Alta stays unavailable even when the model names are correct.
+
+
+IF RAILWAY CANNOT SEE THE GITHUB REPO
+-------------------------------------
+
+A deploy can fail before the build starts, with a message that the
+project's GitHub connection can no longer access the repo. The website
+may keep serving the last successful deploy while this is broken, so
+new code will not go live until the connection is repaired.
+
+Do these steps in order.
+
+1. In Railway, open Account Settings and reconnect GitHub if Railway
+   asks you to. Use the GitHub account that can see
+   Nagrindel/borrowedcuriosity.
+
+2. On GitHub, open:
+     https://github.com/settings/installations
+   Find the Railway app. Confirm it can access
+   Nagrindel/borrowedcuriosity. If the app is limited to selected
+   repositories, add that repo. Accept any pending permission request.
+
+3. In the Railway service, open Settings, then Source.
+   Disconnect the repo, then connect Nagrindel/borrowedcuriosity again.
+   Choose branch main.
+
+4. Enable autodeploy if it is off.
+
+5. Press Ctrl+K (Cmd+K on a Mac) and choose Deploy Latest Commit.
+
+6. If the repo still does not appear, wait a few minutes, then in the
+   Railway project canvas click Add, then GitHub Repository, then
+   Refresh.
+
+The GitHub account that owns Nagrindel/borrowedcuriosity is the one
+that can change repo settings and GitHub App access. A collaborator
+with write access can push code, but cannot change those settings.
+
+
+IF THE DEPLOY IS BLOCKED BY BILLING
+-----------------------------------
+
+If Railway says the trial has expired, or asks for a plan, the code
+and GitHub connection can both be fine and the new deploy still will
+not start. Upgrade or add a payment method on the Railway workspace
+that owns this project, then deploy again.
+
+
+AFTER EVERY FIX, CHECK THESE
+----------------------------
+
+  [ ] Latest Railway deployment says Success
+  [ ] https://www.borrowedcuriosity.org loads
+  [ ] /api/alta/status shows "connected": true and the expected model
+  [ ] Ask Alta answers a short message
+  [ ] Crystal Identifier works with a typed description
+  [ ] Crystal Identifier works with a photo
+  [ ] Pattern Mirror still returns a reading
+  [ ] Railway logs do not show modelUnavailable: true
+
+
+SHORT VERSION FOR NEXT TIME
+---------------------------
+
+  1. Check /api/alta/status and the Railway logs.
+  2. If Groq retired the model, pick a current replacement on
+     https://console.groq.com/docs/deprecations
+  3. Put the new IDs in Railway as GROQ_TEXT_MODEL and
+     GROQ_VISION_MODEL, then restart.
+  4. If you want those IDs to be permanent, also change them in
+     server/groq.ts, push to Nagrindel/borrowedcuriosity main,
+     and wait for Railway to deploy.
+  5. If Railway cannot see GitHub, reconnect GitHub, reconnect the
+     repo under Service Settings, then Deploy Latest Commit.
+  6. Confirm Alta answers on the live site.

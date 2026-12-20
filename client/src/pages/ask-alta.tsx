@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Send, Calculator, FileText, Sparkles, BookOpen, ShoppingBag, RotateCcw, Zap, AlertCircle, Gem, Hash } from "lucide-react";
+import { AltaMessage } from "./alta-message";
 
 interface ChatMessage {
   id: string;
@@ -28,7 +29,7 @@ export default function AskAlta() {
   const [input, setInput] = useState("");
   const [isStreaming, setIsStreaming] = useState(false);
   const [connected, setConnected] = useState<boolean | null>(null);
-  const chatEndRef = useRef<HTMLDivElement>(null);
+  const chatScrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
@@ -39,7 +40,9 @@ export default function AskAlta() {
   }, []);
 
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    const chat = chatScrollRef.current;
+    if (!chat) return;
+    chat.scrollTop = messages.length > 1 ? chat.scrollHeight : 0;
   }, [messages]);
 
   const sendMessage = async (text: string) => {
@@ -130,7 +133,7 @@ export default function AskAlta() {
 
   return (
     <div className="min-h-screen pt-24 pb-20 px-6">
-      <div className="max-w-2xl mx-auto">
+      <div className="max-w-3xl mx-auto">
 
         <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} className="text-center mb-10">
           <img
@@ -157,7 +160,7 @@ export default function AskAlta() {
         )}
 
         <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.2 }}
-          className="glass rounded-2xl overflow-hidden flex flex-col" style={{ height: "min(600px, 65vh)" }}>
+          className="glass rounded-2xl overflow-hidden flex flex-col" style={{ height: "min(720px, 75vh)" }}>
 
           <div className="flex items-center justify-between px-5 py-3 border-b border-white/5">
             <div className="flex items-center gap-2.5">
@@ -181,17 +184,19 @@ export default function AskAlta() {
             )}
           </div>
 
-          <div className="flex-1 overflow-y-auto p-5 space-y-3">
+          <div ref={chatScrollRef} className="flex-1 overflow-y-auto p-5 space-y-3">
             <AnimatePresence mode="popLayout">
               {messages.map((msg) => (
                 <motion.div key={msg.id} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}
                   transition={{ duration: 0.25 }} className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}>
-                  <div className={`max-w-[85%] rounded-2xl px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap ${
+                  <div className={`rounded-2xl px-4 py-3 text-sm leading-relaxed ${
                     msg.role === "alta"
-                      ? "bg-brand-500/10 border border-brand-500/15"
-                      : "bg-white/8 border border-white/8"
+                      ? "max-w-[96%] w-full bg-brand-500/10 border border-brand-500/15"
+                      : "max-w-[85%] bg-white/8 border border-white/8 whitespace-pre-wrap"
                   }`}>
-                    {msg.content || (
+                    {msg.content ? (
+                      msg.role === "alta" ? <AltaMessage content={msg.content} /> : msg.content
+                    ) : (
                       <span className="flex gap-1.5">
                         <span className="w-2 h-2 bg-brand-400/60 rounded-full animate-bounce" style={{ animationDelay: "0ms" }} />
                         <span className="w-2 h-2 bg-brand-400/60 rounded-full animate-bounce" style={{ animationDelay: "150ms" }} />
@@ -218,7 +223,6 @@ export default function AskAlta() {
               </motion.div>
             )}
 
-            <div ref={chatEndRef} />
           </div>
 
           {messages.length > 2 && !isStreaming && (
